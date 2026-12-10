@@ -421,6 +421,11 @@ void InitMachine_PCPort() {
   make_function_symbol_from_c("__pc-set-active-levels",
                               (void*)kmachine_extras::pc_set_active_levels);
   make_function_symbol_from_c("__pc-get-tex-remap", (void*)lookup_jak3_texture_dest_offset);
+  // savestates
+  make_function_symbol_from_c("pc-savestate-poll", (void*)kmachine_extras::savestate_poll);
+  make_function_symbol_from_c("pc-savestate-write", (void*)kmachine_extras::savestate_write);
+  make_function_symbol_from_c("pc-savestate-read", (void*)kmachine_extras::savestate_read);
+
   make_function_symbol_from_c("pc-init-autosplitter-struct",
                               (void*)kmachine_extras::init_autosplit_struct);
 

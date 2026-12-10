@@ -19,6 +19,7 @@
 #include "common/util/Timer.h"
 #include "common/util/compress.h"
 
+#include "game/system/savestate_request.h"
 #include "game/graphics/display.h"
 #include "game/graphics/gfx.h"
 #include "game/graphics/opengl_renderer/OpenGLRenderer.h"
@@ -334,6 +335,19 @@ GLDisplay::GLDisplay(SDL_Window* window, SDL_GLContext gl_context, bool is_main)
   m_input_manager->register_command(
       CommandBinding::Source::KEYBOARD,
       CommandBinding(SDLK_F2, [&]() { m_take_screenshot_next_frame = true; }));
+
+  // savestates, handled by the game code (jak 3 only for now)
+  for (const auto& [key, request] : {std::pair{SDLK_F5, savestate::SAVE},
+                                     std::pair{SDLK_F9, savestate::LOAD},
+                                     std::pair{SDLK_F6, savestate::NEXT_SLOT}}) {
+    m_input_manager->register_command(
+        CommandBinding::Source::KEYBOARD,
+        CommandBinding(key, [request](const SDL_Event& event) {
+          if (event.type == SDL_EVENT_KEY_DOWN && event.key.repeat == 0) {
+            savestate::g_request = request;
+          }
+        }));
+  }
 
   const auto& bind = Gfx::g_debug_settings.toggle_fullscreen_key;
 

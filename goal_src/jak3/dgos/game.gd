@@ -350,6 +350,7 @@
   "menu.o"
   "popup-menu.o" ;; added
   "speedruns.o" ;; added
+  "savestate.o" ;; og:fork
   "drawable.o"
   "drawable-group.o"
   "drawable-inline-array.o"
