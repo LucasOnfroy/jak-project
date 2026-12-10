@@ -5,7 +5,9 @@
 
 #include "kscheme.h"
 
+#include "common/log/log.h"
 #include "common/symbols.h"
+#include "common/util/FileUtil.h"
 #include "common/util/font/font_utils.h"
 
 #include "game/external/discord_jak3.h"
@@ -13,6 +15,7 @@
 #include "game/kernel/common/kmachine.h"
 #include "game/kernel/common/kscheme.h"
 #include "game/overlord/jak3/iso_cd.h"
+#include "game/system/savestate_request.h"
 
 namespace jak3 {
 namespace kmachine_extras {
@@ -233,6 +236,61 @@ inline u64 bool_to_symbol(const bool val) {
 
 inline bool symbol_to_bool(const u32 symptr) {
   return symptr != s7.offset;
+}
+
+namespace {
+constexpr u32 SAVESTATE_MAGIC = 0x3153534a;  // "JSS1"
+struct SavestateFile {
+  u32 magic;
+  char continue_name[64];
+  u8 data[80];  // savestate-data in savestate.gc
+};
+
+fs::path savestate_path(u32 slot) {
+  return file_util::get_user_misc_dir(GameVersion::Jak3) / "savestates" /
+         fmt::format("slot{}.bin", slot);
+}
+}  // namespace
+
+u32 savestate_poll() {
+  return savestate::g_request.exchange(savestate::NONE);
+}
+
+u32 savestate_write(u32 slot, u32 data, u32 continue_name) {
+  SavestateFile file = {};
+  file.magic = SAVESTATE_MAGIC;
+  strncpy(file.continue_name, Ptr<String>(continue_name).c()->data(),
+          sizeof(file.continue_name) - 1);
+  memcpy(file.data, Ptr<u8>(data).c(), sizeof(file.data));
+  const auto path = savestate_path(slot);
+  file_util::create_dir_if_needed_for_file(path);
+  FILE* fp = file_util::open_file(path, "wb");
+  if (!fp) {
+    lg::error("could not write savestate {}", path.string());
+    return 0;
+  }
+  const bool ok = fwrite(&file, sizeof(file), 1, fp) == 1;
+  fclose(fp);
+  return ok;
+}
+
+u32 savestate_read(u32 slot, u32 data, u32 continue_name) {
+  FILE* fp = file_util::open_file(savestate_path(slot), "rb");
+  if (!fp) {
+    return 0;
+  }
+  SavestateFile file = {};
+  const bool ok = fread(&file, sizeof(file), 1, fp) == 1 && file.magic == SAVESTATE_MAGIC;
+  fclose(fp);
+  if (!ok) {
+    return 0;
+  }
+  // continue_name is a GOAL string with 64 characters allocated
+  auto* name = Ptr<String>(continue_name).c();
+  file.continue_name[sizeof(file.continue_name) - 1] = 0;
+  strcpy(name->data(), file.continue_name);
+  memcpy(Ptr<u8>(data).c(), file.data, sizeof(file.data));
+  return 1;
 }
 
 void init_autosplit_struct() {
