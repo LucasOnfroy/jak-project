@@ -130,7 +130,7 @@
               :ambient-volume 0.5
               :music-volume -1.0
               :music-delay 1500.0
-              :on-running '(begin (sound-play-loop "genb-mov-amb") ("barrier-mov-amb"))
+              :on-running '(begin (sound-play-loop "genb-mov-amb") (sound-play-loop "barrier-mov-amb")) ;; og:fork the original called the string itself
               :on-complete #f
               )
             )
