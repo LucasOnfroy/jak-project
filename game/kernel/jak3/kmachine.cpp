@@ -426,6 +426,13 @@ void InitMachine_PCPort() {
   make_function_symbol_from_c("pc-savestate-write", (void*)kmachine_extras::savestate_write);
   make_function_symbol_from_c("pc-savestate-read", (void*)kmachine_extras::savestate_read);
 
+  // input recording
+  make_function_symbol_from_c("pc-inputrec-pad", (void*)kmachine_extras::inputrec_pad);
+  make_function_symbol_from_c("pc-inputrec-status", (void*)kmachine_extras::inputrec_status);
+  make_function_symbol_from_c("pc-inputrec-set-mode", (void*)kmachine_extras::inputrec_set_mode);
+  make_function_symbol_from_c("pc-inputrec-write", (void*)kmachine_extras::inputrec_write);
+  make_function_symbol_from_c("pc-inputrec-read", (void*)kmachine_extras::inputrec_read);
+
   make_function_symbol_from_c("pc-init-autosplitter-struct",
                               (void*)kmachine_extras::init_autosplit_struct);
 
