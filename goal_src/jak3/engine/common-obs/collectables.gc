@@ -1534,12 +1534,36 @@
   (none)
   )
 
+;; og:fork
+(defun collectable-fit-shadow-to-ground ((this collectable))
+  "Stop a placed collectable's shadow just below the ground under it. The shared default shadow
+   reaches 10 meters down and shows through geometry."
+  (let ((ctrl (new 'process 'shadow-control -40960.0 4096.0 163840.0 (the-as vector #f) (shadow-flags disable-fade) 0.0)))
+    (probe-line-for-shadow ctrl (-> this root trans) 0.0 0.0 40960.0)
+    ;; no ground found: keep the default shadow
+    (when (not (logtest? (-> ctrl settings flags) (shadow-flags disable-draw)))
+      ;; the probe writes the ground height as -w, our planes are relative to the object
+      ;; the margin also covers the shadow joint sitting above the root
+      (let ((depth (+ (-> this root trans y) (-> ctrl settings bot-plane w) (meters 1.5))))
+        (set! (-> ctrl settings bot-plane w) (fmax (meters 0.5) (fmin (meters 10) depth)))
+        )
+      (set! (-> ctrl settings top-plane w) (meters -1))
+      (set! (-> this draw shadow-ctrl) ctrl)
+      )
+    )
+  (none)
+  )
+
 (defmethod init-from-entity! ((this money) (arg0 entity-actor))
   "Set up a newly created process from the entity that created it."
   (initialize-allocations this)
   (process-drawable-from-entity! this (-> this entity))
   (initialize-options this 0 1024.0 (the-as fact-info #f))
   (update-transforms (-> this root))
+  ;; og:fork
+  (if (= (-> this fact pickup-type) (pickup-type skill))
+      (collectable-fit-shadow-to-ground this)
+      )
   (go-to-initial-state this)
   )
 
