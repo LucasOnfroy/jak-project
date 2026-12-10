@@ -19,7 +19,6 @@
 #include "common/util/Timer.h"
 #include "common/util/compress.h"
 
-#include "game/system/savestate_request.h"
 #include "game/graphics/display.h"
 #include "game/graphics/gfx.h"
 #include "game/graphics/opengl_renderer/OpenGLRenderer.h"
@@ -30,6 +29,7 @@
 #include "game/sce/libscf.h"
 #include "game/system/hid/input_manager.h"
 #include "game/system/hid/sdl_util.h"
+#include "game/system/savestate_request.h"
 
 #include "fmt/format.h"
 #include "third-party/SDL/include/SDL3/SDL.h"
@@ -336,13 +336,13 @@ GLDisplay::GLDisplay(SDL_Window* window, SDL_GLContext gl_context, bool is_main)
       CommandBinding::Source::KEYBOARD,
       CommandBinding(SDLK_F2, [&]() { m_take_screenshot_next_frame = true; }));
 
-  // savestates, handled by the game code (jak 3 only for now)
-  for (const auto& [key, request] : {std::pair{SDLK_F5, savestate::SAVE},
-                                     std::pair{SDLK_F9, savestate::LOAD},
-                                     std::pair{SDLK_F6, savestate::NEXT_SLOT}}) {
+  // savestates and input recording, handled by the game code (jak 3 only for now)
+  for (const auto& [key, request] :
+       {std::pair{SDLK_F5, savestate::SAVE}, std::pair{SDLK_F9, savestate::LOAD},
+        std::pair{SDLK_F6, savestate::NEXT_SLOT}, std::pair{SDLK_F7, savestate::RECORD},
+        std::pair{SDLK_F8, savestate::REPLAY}}) {
     m_input_manager->register_command(
-        CommandBinding::Source::KEYBOARD,
-        CommandBinding(key, [request](const SDL_Event& event) {
+        CommandBinding::Source::KEYBOARD, CommandBinding(key, [request](const SDL_Event& event) {
           if (event.type == SDL_EVENT_KEY_DOWN && event.key.repeat == 0) {
             savestate::g_request = request;
           }
