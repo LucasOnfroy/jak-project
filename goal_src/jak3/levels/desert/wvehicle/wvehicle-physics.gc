@@ -390,7 +390,13 @@
                      )
                   )
            (f0-78 (-> this engine-rev))
-           (f1-69 (* arg0 (+ (-> this engine-torque) (* f3-18 (-> this clutch-grab)))))
+           ;; og:fork a slipping clutch pulls the engine speed towards the wheel speed once per physics step,
+           ;; so above 60 fps it dragged the engine down and the game released the clutch (slow acceleration).
+           ;; This weighting keeps the 60 fps balance between engine torque and clutch at any step length.
+           (grab (-> this clutch-grab))
+           (grab-rate (* grab (fmin 1.0 (* 60.0 arg0))))
+           (step-grab (/ grab-rate (+ grab-rate (- 1.0 grab))))
+           (f1-69 (* arg0 (+ (-> this engine-torque) (* f3-18 step-grab))))
            (f2-35 (-> arg1 probe-work-array 0 probe-pos z))
            )
       (set! (-> this engine-rev) (+ f0-78 (* f1-69 (/ 1.0 f2-35))))
