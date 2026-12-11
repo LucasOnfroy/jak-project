@@ -826,113 +826,99 @@
                                     )
         )
 
-(defun foreground-shadow ((arg0 draw-control) (arg1 (inline-array pris-mtx)) (arg2 pointer))
-  "Generate DMA for shadow drawing."
-  (local-vars (a3-3 shadow-settings))
-  (let ((v1-0 (-> arg0 shadow))
-        (t0-0 (-> (scratchpad-object foreground-work) distance w))
-        )
-    (set! a3-3
-          (cond
-            ((-> arg0 shadow-ctrl)
-             (set! a3-3 (-> arg0 shadow-ctrl settings))
-             (let ((t1-2 (the-as vector (+ (the-as uint (the-as vector (-> arg0 skeleton bones 0 transform trans)))
-                                           (* (the-as uint 80) (-> arg0 shadow-joint-index))
-                                           )
-                                 )
-                         )
-                   )
-               (set! (-> a3-3 center x) (-> t1-2 x))
-               (set! (-> a3-3 center y) (-> t1-2 y))
-               (set! (-> a3-3 center z) (-> t1-2 z))
-               )
-             a3-3
-             )
-            (else
-              *default-shadow-settings*
-              )
+;; og:preserve-this
+(defun pc-draw-bones-shadow ((dc draw-control) (mtx pointer) (dma-ptr pointer))
+  "Add shadows for this draw-control to the *pc-shadow-queue* to be drawn in pc-shadow-execute-all.
+   This places a pc-shadow-request in the DMA buffer and adds it to the linked list of requests
+   for the currently selected run in *pc-shadow-queue*"
+
+   (when (-> dc shadow-ctrl)
+     ;; update the "center" position of the shadow control, I guess to let some other thing look at it?
+     (let ((center-pos (-> dc skeleton bones (-> dc shadow-joint-index) position))
+           (settings (-> dc shadow-ctrl settings))
+           )
+       (set! (-> settings center x) (-> center-pos x))
+       (set! (-> settings center y) (-> center-pos y))
+       (set! (-> settings center z) (-> center-pos z))
+       )
+     )
+  (let* ((pse      (the pc-shadow-request dma-ptr))
+         (sgeo     (-> dc shadow))
+         (settings (if (-> dc shadow-ctrl) (-> dc shadow-ctrl settings) *default-shadow-settings*))
+         (flags    (-> settings flags))
+         )
+
+    ;; if fade is enabled, and we're all the way faded out, disable draw
+    (when (not (logtest? flags (shadow-flags disable-fade)))
+      (let ((dist (-> (scratchpad-object foreground-work) distance w)))
+        (#when PC_PORT
+               (if (not (-> *pc-settings* ps2-shadow?))
+                   (set! dist 0.0)))
+        (if (< (-> settings fade-dist) dist)
+            (logior! flags (shadow-flags disable-draw))
             )
-          )
-    (#when PC_PORT ;; og:preserve-this
-      (if (not (-> *pc-settings* ps2-shadow?))
-          (set! t0-0 0.0)))
-    (let ((t1-5 (-> a3-3 flags)))
-      (-> arg0 cur-lod)
-      (when (not (logtest? t1-5 (shadow-flags disable-fade)))
-        (if (< (-> a3-3 fade-dist) t0-0)
-            (set! t1-5 (logior t1-5 (shadow-flags disable-draw)))
-            )
-        )
-      (when (not (logtest? t1-5 (shadow-flags disable-draw)))
-        (let ((t0-6 (* (-> v1-0 num-joints) 8)))
-          (dotimes (t1-6 (the-as int (the-as shadow-dma-packet (-> v1-0 num-fragments))))
-            (let ((t4-0 (-> v1-0 frags t1-6 header))
-                  (t6-0 (-> (the-as shadow-dma-packet (+ (the-as uint v1-0) (* t1-6 8))) settings bot-plane w))
-                  )
-              (the-as shadow-dma-packet 0)
-              (let ((t2-10 (the-as shadow-dma-packet arg2)))
-                (set! (-> t2-10 tag dma) (new 'static 'dma-tag :qwc #x5 :id (dma-tag-id cnt)))
-                (set! (-> t2-10 tag vif0) (the-as vif-tag t6-0))
-                (set! (-> t2-10 tag vif1) (new 'static 'vif-tag))
-                (let ((t3-5 (-> *shadow-globals* bucket (-> a3-3 shadow-type))))
-                  (let ((t5-1 (-> t3-5 next)))
-                    (if (nonzero? t5-1)
-                        (set! (-> (the-as (pointer shadow-dma-packet) t5-1)) t2-10)
-                        )
-                    )
-                  (if (zero? (-> t3-5 first))
-                      (set! (-> t3-5 first) (the-as pointer t2-10))
-                      )
-                  (let ((t5-6 (&-> t2-10 tag vif1)))
-                    (let ((t7-1 (-> t2-10 settings))
-                          (t8-0 (-> a3-3 center quad))
-                          (t9-0 (-> a3-3 shadow-dir quad))
-                          (ra-0 (-> a3-3 bot-plane quad))
-                          (gp-0 (-> a3-3 top-plane quad))
-                          (s5-0 (-> a3-3 fade-vec quad))
-                          )
-                      (set! (-> t7-1 center quad) t8-0)
-                      (set! (-> t7-1 shadow-dir quad) t9-0)
-                      (set! (-> t7-1 bot-plane quad) ra-0)
-                      (set! (-> t7-1 top-plane quad) gp-0)
-                      (set! (-> t7-1 fade-vec quad) s5-0)
-                      )
-                    (let ((t7-4
-                            (the-as
-                              vector
-                              (+ (the-as uint (-> arg0 skeleton bones 0 transform trans)) (* (the-as uint 80) (-> arg0 shadow-joint-index)))
-                              )
-                            )
-                          )
-                      (set! (-> t2-10 settings center x) (-> t7-4 x))
-                      (set! (-> t2-10 settings center y) (-> t7-4 y))
-                      (set! (-> t2-10 settings center z) (-> t7-4 z))
-                      )
-                    (set! (-> t2-10 geo-ref dma)
-                          (new 'static 'dma-tag :id (dma-tag-id ref) :addr (the-as int t4-0) :qwc (the-as int t6-0))
-                          )
-                    (set! (-> t2-10 geo-ref vif0) (new 'static 'vif-tag))
-                    (set! (-> t2-10 geo-ref vif1) (new 'static 'vif-tag))
-                    (set! (-> t2-10 mtx-ref dma)
-                          (new 'static 'dma-tag :id (dma-tag-id ref) :addr (the-as int (-> arg1 2)) :qwc t0-6)
-                          )
-                    (set! (-> t2-10 mtx-ref vif0) (new 'static 'vif-tag))
-                    (set! (-> t2-10 mtx-ref vif1) (new 'static 'vif-tag))
-                    (set! (-> t2-10 end-tag dma) (new 'static 'dma-tag :id (dma-tag-id end)))
-                    (set! (-> t2-10 end-tag vif0) (new 'static 'vif-tag))
-                    (set! (-> t2-10 end-tag vif1) (new 'static 'vif-tag))
-                    (&+! arg2 144)
-                    (set! (-> t3-5 next) t5-6)
-                    )
-                  )
-                )
-              )
-            )
-          )
         )
       )
+
+    ;; if disabled, early return
+    (if (logtest? flags (shadow-flags disable-draw))
+        (return dma-ptr)
+        )
+
+
+    ;; settings
+    (mem-copy! (the pointer (-> pse settings)) (the pointer settings) (size-of shadow-settings))
+
+    ;; update the "center" position.
+    (let ((center-pos (-> dc skeleton bones (-> dc shadow-joint-index) position)))
+      (set! (-> pse settings center x) (-> center-pos x))
+      (set! (-> pse settings center y) (-> center-pos y))
+      (set! (-> pse settings center z) (-> center-pos z))
+      )
+
+    ;; set the other properties
+    (set! (-> pse geo-name) (-> sgeo name))
+    (set! (-> pse mtx) mtx)
+    (set! (-> pse num-joints) (-> sgeo num-joints))
+    ;; TODO: this is probably the wrong color!!!
+    (vector-copy! (-> pse color) (-> *time-of-day-context* current-shadow-color))
+
+    ;; set up linked list.
+    (let* ((run (-> *pc-shadow-globals* bucket (-> settings shadow-type)))
+           (next (-> run next))
+           )
+
+      ;; if we're the first in the list, store in the run
+      (when (zero? (-> run first))
+        (set! (-> run first) (the pointer pse)))
+
+      ;; patch next pointer of previous
+      (if (nonzero? next) (set! (-> (the (pointer structure) next) 0) pse))
+
+      ;; remember where to patch for the next one
+      (set! (-> run next) (&-> pse next))
+
+      ;; clear our next pointer in case we're last
+      (set! (-> pse next) (the pc-shadow-request 0))
+
+      ;; set up next tag at the start, to skip over this data.
+      ;; this is a bit of a hack, this function gets called when building merc chains,
+      ;; and inserts a bit of shadow dma that will later be referenced by the shadow bucket.
+      ;; but the original game did the same thing!
+      (&+! dma-ptr (size-of pc-shadow-request))
+      (set! (-> pse dma-next dma) (new 'static 'dma-tag :id (dma-tag-id next) :addr (the-as int dma-ptr)))
+      (set! (-> pse dma-next vif0) (new 'static 'vif-tag))
+      (set! (-> pse dma-next vif1) (new 'static 'vif-tag))
+      )
+
+    dma-ptr
     )
-  arg2
+  )
+
+(defun foreground-shadow ((arg0 draw-control) (arg1 (inline-array pris-mtx)) (arg2 pointer))
+  "Generate DMA for shadow drawing."
+  ;; og:preserve-this the PC shadow renderer is the only one in jak3
+  (pc-draw-bones-shadow arg0 (the pointer arg1) arg2)
   )
 
 ;; WARN: Return type mismatch uint vs none.
