@@ -139,6 +139,7 @@ ShaderLibrary::ShaderLibrary(GameVersion version) {
   at(ShaderId::CAR_TEXTURE_LAYER) = {"car_texture_layer", version};
   at(ShaderId::MOTION_BLUR) = {"motion_blur", version};
   at(ShaderId::MOVIE_YUV) = {"movie_yuv", version};
+  at(ShaderId::SHADOW3) = {"shadow3", version};
 
   for (auto& shader : m_shaders) {
     ASSERT_MSG(shader.okay(), "error compiling shader");
