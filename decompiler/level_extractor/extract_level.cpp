@@ -4,6 +4,7 @@
 #include <thread>
 
 #include "extract_anim.h"
+#include "extract_shadow.h"
 
 #include "common/log/log.h"
 #include "common/util/FileUtil.h"
@@ -132,6 +133,7 @@ void extract_art_groups_from_level(const ObjectFileDB& db,
                      swapped_info);
         extract_joint_group(ag_file, db.dts, db.version(), art_group_data);
         extract_animations(ag_file, db.dts, db.version(), art_group_data);
+        extract_shadow(ag_file, db.dts, level_data, false, db.version());
       }
     }
   }
