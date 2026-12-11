@@ -685,7 +685,7 @@ void OpenGLRenderer::init_bucket_renderers_jakx() {
           fmt::format("gmerc2-lcom-shrub-vp{}", vp), BucketCategory::GENERIC,
           VP_BUCKET(GMERC2_LCOM_SHRUB), m_generic2, Generic2::Mode::PRIM);
       init_bucket_renderer<Shadow2>(fmt::format("shadow-vp{}", vp), BucketCategory::OTHER,
-                                    VP_BUCKET(SHADOW));
+                                    VP_BUCKET(SHADOW), m_shadow3);
       if (vp == 0) {
         init_bucket_renderer<TextureUploadHandler>("tex-lcom-pris", BucketCategory::TEX,
                                                    BucketId::TEX_LCOM_PRIS, m_texture_animator);
@@ -730,9 +730,9 @@ void OpenGLRenderer::init_bucket_renderers_jakx() {
           fmt::format("generic-sprite-2-vp{}", vp), BucketCategory::GENERIC,
           VP_BUCKET(GENERIC_SPRITE_2), m_generic2, Generic2::Mode::PRIM);
       init_bucket_renderer<Shadow2>(fmt::format("shadow2-vp{}", vp), BucketCategory::OTHER,
-                                    VP_BUCKET(SHADOW2));
+                                    VP_BUCKET(SHADOW2), m_shadow3);
       init_bucket_renderer<Shadow2>(fmt::format("shadow3-vp{}", vp), BucketCategory::OTHER,
-                                    VP_BUCKET(SHADOW3));
+                                    VP_BUCKET(SHADOW3), m_shadow3);
       init_bucket_renderer<Generic2BucketRenderer>(
           fmt::format("generic-sprite-3-vp{}", vp), BucketCategory::GENERIC,
           VP_BUCKET(GENERIC_SPRITE_3), m_generic2, Generic2::Mode::PRIM);
