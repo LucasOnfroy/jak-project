@@ -476,7 +476,7 @@
       ;; check if we should actually draw subtitles and do it
       (when (and (if (-> self movie-mode?) (-> *setting-control* user-current subtitle)
                                            (-> *pc-settings* hinttitles?))
-                 (or *gui-kick-str* (= *master-mode* 'game)))
+                 (or *gui-kick-str* (= *master-mode* 'game) (= *master-mode* 'freeze)))
         (set-action! *gui-control* (gui-action play) (-> self gui-id)
                     (gui-channel none) (gui-action none) (the-as string #f) (the-as (function gui-connection symbol) #f) (the-as process #f))
 
@@ -837,7 +837,8 @@
 (defbehavior subtitle3-init-by-other subtitle3 ()
   "external initializer for subtitle3 process"
 
-  (process-mask-clear! (-> self mask) menu)
+  ;; also keep running while the game is frozen on the mission failed screen, voices keep playing there
+  (process-mask-clear! (-> self mask) freeze menu)
 
   (set! (-> self font) (new 'process 'font-context *font-default-matrix*
                             0 0 0.0 (font-color default) (font-flags shadow kerning middle-vert middle large)))
