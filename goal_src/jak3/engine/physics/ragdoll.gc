@@ -7,6 +7,15 @@
 
 ;; DECOMP BEGINS
 
+;; og:preserve-this the ragdoll physics counts speeds, gravity, damping and friction per frame, so above 60 fps
+;; bodies were thrown several times further. Instead we only simulate when the clock enters a new 1/60 s step,
+;; as if it ran at 60 fps. At 60 fps and below this is the original behavior.
+(defun ragdoll-simulate-this-frame? ((arg0 clock))
+  (or (>= (-> arg0 time-adjust-ratio) 1.0)
+      (!= (/ (-> arg0 frame-counter) 5) (/ (-> arg0 old-frame-counter) 5))
+      )
+  )
+
 (defmethod ragdoll-method-18 ((this ragdoll))
   (when *debug-segment*
     (let ((s5-0 (-> *display* frames (-> *display* on-screen) profile-array data 0))
@@ -111,7 +120,7 @@
 
 (defmethod ragdoll-method-19 ((this ragdoll) (arg0 vector) (arg1 int) (arg2 object) (arg3 matrix))
   (with-pp
-    (vector-float*! arg0 (-> this gravity) (* 122.88 (-> pp clock time-adjust-ratio)))
+    (vector-float*! arg0 (-> this gravity) (* 122.88 (fmax 1.0 (-> pp clock time-adjust-ratio)))) ;; og:preserve-this
     (if (logtest? (-> this ragdoll-joints arg1 ragdoll-joint-flags) (ragdoll-joint-flag rjf2))
         (vector-float*! arg0 arg0 0.15)
         )
@@ -198,7 +207,7 @@
               (s1-1 (new 'stack-no-clear 'vector))
               )
           (vector-copy! s1-1 s3-1)
-          (let ((f28-1 (* arg2 (vector-normalize-ret-len! s1-1 1.0) (/ 1.0 (-> pp clock time-adjust-ratio))))
+          (let ((f28-1 (* arg2 (vector-normalize-ret-len! s1-1 1.0) (/ 1.0 (fmax 1.0 (-> pp clock time-adjust-ratio))))) ;; og:preserve-this
                 (a0-7 (vector+float*! (new 'stack-no-clear 'vector) arg0 s1-1 (vector-dot s5-1 s1-1)))
                 )
             0.0
@@ -985,7 +994,10 @@
              (and (= (-> arg1 single-step) 1) (cpad-pressed? 0 r2))
              (zero? (-> arg1 single-step))
              )
-         (if (not (logtest? (-> this ragdoll-flags) (ragdoll-flag rf2)))
+         ;; og:preserve-this only on simulation steps
+         (if (and (not (logtest? (-> this ragdoll-flags) (ragdoll-flag rf2)))
+                  (ragdoll-simulate-this-frame? (-> pp clock))
+                  )
              (ragdoll-method-18 this)
              )
          )
@@ -1017,23 +1029,27 @@
                  )
         (let ((s3-1 (new 'stack-no-clear 'matrix))
               (s2-1 (new 'stack-no-clear 'matrix))
+              (step? (ragdoll-simulate-this-frame? (-> pp clock))) ;; og:preserve-this
               )
           (new 'stack-no-clear 'vector)
           (dotimes (s1-1 (the-as int (-> this num-joints)))
             (let ((s0-1 (-> this ragdoll-joints s1-1)))
               (let ((sv-560 (new 'stack-no-clear 'vector)))
                 (vector-copy! sv-560 (-> s0-1 position))
-                (if (and (logtest? (-> s0-1 ragdoll-joint-flags) (ragdoll-joint-flag rjf2))
+                (if (and step? ;; og:preserve-this
+                         (logtest? (-> s0-1 ragdoll-joint-flags) (ragdoll-joint-flag rjf2))
                          (not (logtest? (-> s0-1 ragdoll-joint-flags) (ragdoll-joint-flag rjf3)))
                          )
                     (vector-float*! (-> s0-1 velocity) (-> s0-1 velocity) 0.1)
                     )
                 (ragdoll-method-14 this arg0 s0-1 s1-1 s2-1)
                 (cond
-                  ((or (zero? (the-as object arg1))
-                       (and (= (-> arg1 single-step) 1) (cpad-pressed? 0 r2))
-                       (zero? (-> arg1 single-step))
-                       )
+                  ((and step? ;; og:preserve-this between steps, keep the joints where they are
+                        (or (zero? (the-as object arg1))
+                            (and (= (-> arg1 single-step) 1) (cpad-pressed? 0 r2))
+                            (zero? (-> arg1 single-step))
+                            )
+                        )
                    (when (or (zero? (the-as object arg1)) (-> arg1 gravity))
                      (let ((sv-320 (new 'stack-no-clear 'vector)))
                        (ragdoll-method-19 this sv-320 s1-1 arg0 s2-1)
@@ -1177,7 +1193,7 @@
                    (when (and (zero? s1-1) (< (-> s0-1 parent-joint) 0) (logtest? (-> this ragdoll-flags) (ragdoll-flag rf7)))
                      (let ((v1-176 (-> arg0 root transv)))
                        (.lvf vf1 (&-> (vector-! (new 'stack-no-clear 'vector) sv-560 (-> s0-1 position)) quad))
-                       (let ((f0-22 (-> pp clock frames-per-second)))
+                       (let ((f0-22 (fmin 60.0 (-> pp clock frames-per-second)))) ;; og:preserve-this
                          (.mov at-0 f0-22)
                          )
                        (.mov vf2 at-0)

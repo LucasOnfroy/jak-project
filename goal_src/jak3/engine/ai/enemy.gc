@@ -2907,7 +2907,8 @@
             (logior! (-> (the-as ragdoll-proc s2-0) ragdoll ragdoll-flags) (ragdoll-flag rf3 rf4))
             )
         (let ((s1-0 (new 'stack-no-clear 'vector)))
-          (vector-float*! s1-0 (-> this root transv) (seconds-per-frame))
+          ;; og:preserve-this ragdoll velocities are per 1/60 s, not per frame
+          (vector-float*! s1-0 (-> this root transv) (/ 1.0 60.0))
           (if s3-0
               (ragdoll-proc-method-15 (the-as ragdoll-proc s2-0) arg1 (the-as vector #f) #f)
               (ragdoll-proc-method-15 (the-as ragdoll-proc s2-0) arg1 (the-as vector #f) #t)
@@ -2921,7 +2922,6 @@
                 #t
                 )
               )
-          (vector-float*! s1-0 s1-0 (/ 1.0 (-> pp clock time-adjust-ratio)))
           (let ((v0-1 (-> (the-as ragdoll-proc s2-0) ragdoll ragdoll-joints 0 velocity)))
             (vector-copy! v0-1 s1-0)
             v0-1
@@ -2970,9 +2970,9 @@
                              )
                        )
                    (and (and (< (vector-length (-> (the-as ragdoll-proc s5-0) ragdoll ragdoll-joints 0 velocity))
-                                (* f0-1 (seconds-per-frame))
+                                (* f0-1 (/ 1.0 60.0))
                                 )
-                             (< (cos (* f1-2 (seconds-per-frame))) (-> (the-as ragdoll-proc s5-0) ragdoll rotate-vel w))
+                             (< (cos (* f1-2 (/ 1.0 60.0))) (-> (the-as ragdoll-proc s5-0) ragdoll rotate-vel w))
                              )
                         (and (not (out-of-bounds? this)) (not (invalid-height? this)))
                         )
