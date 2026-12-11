@@ -369,7 +369,13 @@
     (when (nonzero? (-> arg2 launcher))
       (let ((s4-1 (-> arg2 ptr-birth-accum)))
         (set! (-> arg2 launcher birthaccum) (the-as float (-> s4-1 0)))
-        (launch-particles :system (-> arg2 particle-system) (-> arg2 launcher) s5-0 :origin-is-matrix #t)
+        ;; og:fork the particle count is per frame, scale it so high frame rates don't fill the particle system
+        (launch-particles :system (-> arg2 particle-system)
+                          (-> arg2 launcher)
+                          s5-0
+                          :origin-is-matrix #t
+                          :rate (fmin 1.0 (* 60.0 (seconds-per-frame)))
+                          )
         (set! (-> s4-1 0) (the-as sparticle-launch-control (-> arg2 launcher birthaccum)))
         (if (< 1.0 (the-as float (-> s4-1 0)))
             (set! (-> s4-1 0) (the-as sparticle-launch-control 0.0))
