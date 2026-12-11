@@ -73,6 +73,9 @@ class ClutBlender {
               const std::optional<std::string>& level_name,
               const tfrag3::Level* level,
               OpenGLTexturePool* tpool);
+  ClutBlender(const tfrag3::IndexTexture* dest,
+              const std::vector<const tfrag3::IndexTexture*>& sources,
+              OpenGLTexturePool* tpool);
   GLuint run(const float* weights);
   GLuint texture() const { return m_texture; }
   bool at_default() const { return m_current_weights[0] == 1.f && m_current_weights[1] == 0.f; }
@@ -82,9 +85,13 @@ class ClutBlender {
   GpuTexture* pool_gpu_tex = nullptr;
 
  private:
+  void init(OpenGLTexturePool* tpool);
+
   const tfrag3::IndexTexture* m_dest;
-  std::array<const std::array<math::Vector4<u8>, 256>*, 2> m_cluts;
-  std::array<float, 2> m_current_weights;
+  // only blend the colors, and use the alpha of the first source.
+  bool m_keep_first_alpha = false;
+  std::vector<const std::array<math::Vector4<u8>, 256>*> m_cluts;
+  std::vector<float> m_current_weights;
   GLuint m_texture;
   std::array<math::Vector4<u8>, 256> m_temp_clut;
   std::vector<u32> m_temp_rgba;
@@ -368,8 +375,12 @@ class TextureAnimator {
   void draw_debug_window();
   const std::vector<GLuint>* slots() { return &m_public_output_slots; }
   void clear_stale_textures(u64 frame_idx);
+  // The hfrag (jak 3 desert sand) texture for the given texture page, with its palettes blended
+  // for the current time of day. Returns 0 if it is not available.
+  GLuint get_hfrag_wang_texture(const std::string& tpage_name);
 
  private:
+  void handle_hfrag_weights(const DmaTransfer& tf);
   void copy_private_to_public();
   void setup_texture_anims_jak2_jak3();
   void setup_texture_anims_jak2();
@@ -492,6 +503,11 @@ class TextureAnimator {
     bool move_to_pool = false;
   };
   std::vector<ClutBlenderGroup> m_clut_blender_groups;
+
+  static constexpr int kHfragCluts = 5;
+  std::array<float, kHfragCluts> m_hfrag_weights = {};
+  bool m_hfrag_weights_valid = false;
+  std::unordered_map<std::string, std::unique_ptr<ClutBlender>> m_hfrag_blenders;
 
   int m_darkjak_clut_blender_idx = -1;
   int m_jakb_prison_clut_blender_idx = -1;

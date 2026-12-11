@@ -4,7 +4,8 @@
 
 #include "third-party/imgui/imgui.h"
 
-Hfrag::Hfrag(const std::string& name, int my_id) : BucketRenderer(name, my_id) {
+Hfrag::Hfrag(const std::string& name, int my_id, std::shared_ptr<TextureAnimator> texture_animator)
+    : BucketRenderer(name, my_id), m_texture_animator(std::move(texture_animator)) {
   // generate shared index buffer
   int vi = 0;
   std::vector<u32> indices;
@@ -209,6 +210,8 @@ void Hfrag::load_hfrag_level(const std::string& load_name,
   lev->num_colors = data->level->hfrag.time_of_day_colors.color_count;
   lev->hfrag = &data->level->hfrag;
   lev->wang_texture = data->textures.at(data->level->hfrag.wang_tree_tex_id[0]);
+  lev->wang_tpage =
+      data->level->textures.at(data->level->hfrag.wang_tree_tex_id[0]).debug_tpage_name;
 
   if (m_color_result.size() < lev->num_colors) {
     m_color_result.resize(lev->num_colors);
@@ -443,6 +446,19 @@ void Hfrag::render_hfrag_montage_textures(Hfrag::HfragLevel* lev,
   glDisable(GL_DEPTH_TEST);
   glDisable(GL_BLEND);
 
+  // the texture blended for the time of day, if available.
+  GLuint wang_texture = m_texture_animator->get_hfrag_wang_texture(lev->wang_tpage);
+  if (wang_texture) {
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, wang_texture);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+  } else {
+    wang_texture = lev->wang_texture;
+  }
+
   const auto& sh = render_state->shaders[ShaderId::HFRAG_MONTAGE];
   sh.activate();
   glUniform1i(glGetUniformLocation(sh.id(), "tex_T0"), 0);
@@ -454,7 +470,7 @@ void Hfrag::render_hfrag_montage_textures(Hfrag::HfragLevel* lev,
 
     FramebufferTexturePairContext ctxt(lev->montage_texture[bi].fb);  // render to texture
     glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, lev->wang_texture);
+    glBindTexture(GL_TEXTURE_2D, wang_texture);
     constexpr int index_stride = kIndsPerTile * kNumMontageTiles;
     const int offset = bi * index_stride;
     glDrawElements(GL_TRIANGLE_STRIP, index_stride, GL_UNSIGNED_INT, (void*)(offset * sizeof(u32)));

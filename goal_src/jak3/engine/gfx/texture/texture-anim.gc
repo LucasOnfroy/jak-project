@@ -638,7 +638,9 @@
            (return #f)
            )
           ((*hfrag-texture-anim-array*)
-           ; (pc-update-fixed-anim bucket (texture-anim-pc hfrag) anim-array)
+           ;; og:preserve-this the weights are used to blend the sand palettes in C++. The original bucket
+           ;; (bucket7) is not a texture bucket on PC, use one which is drawn before the hfrag.
+           (pc-update-fixed-anim (bucket-id tex-lcom-sky-pre) (texture-anim-pc hfrag) anim-array)
            (return #f)
            )
           ((*hanga-sprite-texture-anim-array*)
