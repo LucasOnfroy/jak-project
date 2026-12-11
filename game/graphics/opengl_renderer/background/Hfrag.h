@@ -1,12 +1,13 @@
 #pragma once
 
 #include "game/graphics/opengl_renderer/BucketRenderer.h"
+#include "game/graphics/opengl_renderer/TextureAnimator.h"
 #include "game/graphics/opengl_renderer/background/background_common.h"
 #include "game/graphics/opengl_renderer/opengl_utils.h"
 
 class Hfrag : public BucketRenderer {
  public:
-  Hfrag(const std::string& name, int my_id);
+  Hfrag(const std::string& name, int my_id, std::shared_ptr<TextureAnimator> texture_animator);
 
   void render(DmaFollower& dma, SharedRenderState* render_state, ScopedProfilerNode& prof) override;
   void draw_debug_window() override;
@@ -35,6 +36,7 @@ class Hfrag : public BucketRenderer {
     u64 last_used_frame = 0;
 
     GLuint wang_texture;
+    std::string wang_tpage;
 
     MontageTexture montage_texture[kNumBuckets];
     GLuint montage_vertices;
@@ -49,6 +51,7 @@ class Hfrag : public BucketRenderer {
   };
 
  private:
+  std::shared_ptr<TextureAnimator> m_texture_animator;
   /*!
    * Try to get a HfragLevel for the given level name. May return nullptr.
    */

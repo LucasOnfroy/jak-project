@@ -368,10 +368,25 @@ ClutBlender::ClutBlender(const std::string& dest,
   // find the destination texture
   m_dest = itex_by_name(level, dest, level_name);
   // find the clut source textures
-  for (int i = 0; i < 2; i++) {
-    m_cluts[i] = &itex_by_name(level, sources[i], level_name)->color_table;
-    m_current_weights[i] = 0;
+  for (const auto& source : sources) {
+    m_cluts.push_back(&itex_by_name(level, source, level_name)->color_table);
   }
+  init(tpool);
+}
+
+ClutBlender::ClutBlender(const tfrag3::IndexTexture* dest,
+                         const std::vector<const tfrag3::IndexTexture*>& sources,
+                         OpenGLTexturePool* tpool) {
+  m_dest = dest;
+  m_keep_first_alpha = true;
+  for (const auto* source : sources) {
+    m_cluts.push_back(&source->color_table);
+  }
+  init(tpool);
+}
+
+void ClutBlender::init(OpenGLTexturePool* tpool) {
+  m_current_weights.resize(m_cluts.size(), 0);
 
   // opengl texture that we'll write to
   m_texture = tpool->allocate(m_dest->w, m_dest->h);
@@ -412,7 +427,14 @@ GLuint ClutBlender::run(const float* weights) {
     for (size_t j = 0; j < m_current_weights.size(); j++) {
       v += (*m_cluts[j])[i].cast<float>() * m_current_weights[j];
     }
+    // weights can add up to more than 1, the GS clamps.
+    for (int c = 0; c < 4; c++) {
+      v[c] = std::min(v[c], 255.f);
+    }
     m_temp_clut[i] = v.cast<u8>();
+    if (m_keep_first_alpha) {
+      m_temp_clut[i][3] = (*m_cluts[0])[i][3];
+    }
   }
 
   // do texture lookups
@@ -822,6 +844,52 @@ TextureAnimator::~TextureAnimator() {
   glDeleteVertexArrays(1, &m_vao);
   glDeleteBuffers(1, &m_vertex_buffer);
   glDeleteTextures(1, &m_dummy_texture);
+}
+
+/*!
+ * Remember the palette weights computed by real-wang-texture-anim-func: they are the color alpha of
+ * each of the 5 layers of the hfrag texture animation.
+ */
+void TextureAnimator::handle_hfrag_weights(const DmaTransfer& tf) {
+  // header (time, tbp), then start and end values for each layer.
+  ASSERT(tf.size_bytes == 16 + kHfragCluts * 2 * sizeof(LayerVals));
+  for (int i = 0; i < kHfragCluts; i++) {
+    LayerVals vals;
+    memcpy(&vals, tf.data + 16 + i * 2 * sizeof(LayerVals), sizeof(LayerVals));
+    m_hfrag_weights[i] = vals.color.w();
+  }
+  m_hfrag_weights_valid = true;
+}
+
+GLuint TextureAnimator::get_hfrag_wang_texture(const std::string& tpage_name) {
+  if (!m_hfrag_weights_valid) {
+    return 0;
+  }
+
+  auto it = m_hfrag_blenders.find(tpage_name);
+  if (it == m_hfrag_blenders.end()) {
+    // each hfrag level has its own wang_0 to wang_4. They are missing if the game assets were
+    // extracted by an older version, in which case we keep nullptr here.
+    std::vector<const tfrag3::IndexTexture*> sources;
+    for (int i = 0; i < kHfragCluts; i++) {
+      const std::string name = fmt::format("wang_{}", i);
+      for (const auto& t : m_common_level->index_textures) {
+        if (t.name == name && t.tpage_name == tpage_name) {
+          sources.push_back(&t);
+          break;
+        }
+      }
+    }
+    std::unique_ptr<ClutBlender> blender;
+    if (sources.size() == kHfragCluts) {
+      blender = std::make_unique<ClutBlender>(sources[0], sources, &m_opengl_texture_pool);
+    } else {
+      lg::warn("Missing hfrag palettes for {}, extract the game assets again", tpage_name);
+    }
+    it = m_hfrag_blenders.emplace(tpage_name, std::move(blender)).first;
+  }
+
+  return it->second ? it->second->run(m_hfrag_weights.data()) : 0;
 }
 
 GLuint TextureAnimator::get_by_slot(int idx) {
@@ -1354,6 +1422,10 @@ void TextureAnimator::handle_texture_anim_data(DmaFollower& dma,
           break;
         case GameVersion::Jak3:
           switch (static_cast<PcTextureAnimCodesJak3>(vif0.immediate)) {
+            case PcTextureAnimCodesJak3::HFRAG: {
+              auto p = scoped_prof("hfrag");
+              handle_hfrag_weights(tf);
+            } break;
             case PcTextureAnimCodesJak3::UPLOAD_CLUT_16_16: {
               auto p = scoped_prof("clut-16-16");
               handle_upload_clut_16_16(tf, ee_mem);
@@ -1408,7 +1480,6 @@ void TextureAnimator::handle_texture_anim_data(DmaFollower& dma,
             case PcTextureAnimCodesJak3::NSTB_QUICKSAND:
             case PcTextureAnimCodesJak3::CTYSLUMC_WATER:
             case PcTextureAnimCodesJak3::FACTORYC_ALPHA:
-            case PcTextureAnimCodesJak3::HFRAG:
             case PcTextureAnimCodesJak3::HANGA_SPRITE:
             case PcTextureAnimCodesJak3::HANGA_WATER:
             case PcTextureAnimCodesJak3::DESERTD_WATER:

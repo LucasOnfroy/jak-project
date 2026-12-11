@@ -190,7 +190,8 @@ void OpenGLRenderer::init_bucket_renderers_jak3() {
                                          BucketId::PROGRESS_HACK, 0x8000);
 
     // 8 (in tfrag category for now, just for stat reporting.)
-    init_bucket_renderer<Hfrag>("hfrag", BucketCategory::TFRAG, BucketId::HFRAG);
+    init_bucket_renderer<Hfrag>("hfrag", BucketCategory::TFRAG, BucketId::HFRAG,
+                                m_texture_animator);
 
     // 10
     for (int i = 0; i < LEVEL_MAX; i++) {
