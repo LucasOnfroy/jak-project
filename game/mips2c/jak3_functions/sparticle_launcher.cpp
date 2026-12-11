@@ -785,6 +785,28 @@ block_15:
   c->jalr(call_addr);                               // jalr ra, t9
   c->sw(v0, 144, sp);                               // sw v0, 144(sp)
   // nop                                            // sll r0, r0, 0
+  // og:preserve-this
+  // Glows that are relaunched every frame (group item flag sp6) have a lifetime of one 60 fps
+  // frame. Above 60 fps they would survive several frames, overlap and get brighter and flicker.
+  // A timer of 1 makes them live for exactly one frame at any frame rate.
+  if (c->sgpr64(s0) != c->sgpr64(s7)) {
+    u32 launch_state = c->gprs[s0].du32[0];
+    u32 particle = c->gprs[s2].du32[0];
+    u32 group_item;
+    u16 item_flags;
+    u32 particle_flags;
+    s32 timer;
+    memcpy(&group_item, g_ee_main_mem + launch_state, 4);
+    memcpy(&item_flags, g_ee_main_mem + group_item + 12, 2);
+    memcpy(&particle_flags, g_ee_main_mem + particle + 104, 4);
+    memcpy(&timer, g_ee_main_mem + particle + 100, 4);
+    constexpr u16 kEveryFrame = 1 << 6;  // sp-group-item-flag sp6
+    constexpr u32 kGlow = 1 << 15;       // sp-cpuinfo-flag glow
+    if ((item_flags & kEveryFrame) && (particle_flags & kGlow) && timer > 1 && timer <= 5) {
+      timer = 1;
+      memcpy(g_ee_main_mem + particle + 100, &timer, 4);
+    }
+  }
   c->lw(s5, 104, s2);                               // lw s5, 104(s2)
   // nop                                            // sll r0, r0, 0
   c->andi(v1, s5, 8);                               // andi v1, s5, 8
