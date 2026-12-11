@@ -377,6 +377,9 @@
      (defconstant STICK_DEADZONE 0.3)
  )
 
+;; og:fork input recording, see savestate.gc
+(define-extern pc-inputrec-pad (function cpad-info none))
+
 (defun service-cpads ()
   "Read from cpads and update vibration."
   (let ((pads *cpad-list*))
@@ -393,6 +396,7 @@
         (set! (-> pad old-righty 1) (-> pad old-righty 0))
         (set! (-> pad old-righty 0) (-> pad righty))
         (cpad-get-data pad)
+        (if (zero? pad-idx) (pc-inputrec-pad pad)) ;; og:fork
         (adjust-to-screen-flip pad)
         (gun-trigger-buttons-swap! pad)
         (cond

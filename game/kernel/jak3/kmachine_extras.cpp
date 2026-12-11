@@ -5,14 +5,21 @@
 
 #include "kscheme.h"
 
+#include "common/log/log.h"
 #include "common/symbols.h"
+#include "common/util/FileUtil.h"
 #include "common/util/font/font_utils.h"
 
 #include "game/external/discord_jak3.h"
 #include "game/kernel/common/Symbol4.h"
 #include "game/kernel/common/kmachine.h"
 #include "game/kernel/common/kscheme.h"
+#include "game/mips2c/mips2c_table.h"
 #include "game/overlord/jak3/iso_cd.h"
+#include "game/system/savestate_request.h"
+
+// the generator behind pc-rand, in kmachine.cpp
+extern std::mt19937 extra_random_generator;
 
 namespace jak3 {
 namespace kmachine_extras {
@@ -233,6 +240,190 @@ inline u64 bool_to_symbol(const bool val) {
 
 inline bool symbol_to_bool(const u32 symptr) {
   return symptr != s7.offset;
+}
+
+namespace {
+constexpr u32 SAVESTATE_MAGIC = 0x3153534a;  // "JSS1"
+struct SavestateFile {
+  u32 magic;
+  char continue_name[64];
+  u8 data[80];  // savestate-data in savestate.gc
+};
+
+fs::path savestate_path(u32 slot) {
+  return file_util::get_user_misc_dir(GameVersion::Jak3) / "savestates" /
+         fmt::format("slot{}.bin", slot);
+}
+}  // namespace
+
+u32 savestate_poll() {
+  return savestate::g_request.exchange(savestate::NONE);
+}
+
+u32 savestate_write(u32 slot, u32 data, u32 continue_name) {
+  SavestateFile file = {};
+  file.magic = SAVESTATE_MAGIC;
+  strncpy(file.continue_name, Ptr<String>(continue_name).c()->data(),
+          sizeof(file.continue_name) - 1);
+  memcpy(file.data, Ptr<u8>(data).c(), sizeof(file.data));
+  const auto path = savestate_path(slot);
+  file_util::create_dir_if_needed_for_file(path);
+  FILE* fp = file_util::open_file(path, "wb");
+  if (!fp) {
+    lg::error("could not write savestate {}", path.string());
+    return 0;
+  }
+  const bool ok = fwrite(&file, sizeof(file), 1, fp) == 1;
+  fclose(fp);
+  return ok;
+}
+
+u32 savestate_read(u32 slot, u32 data, u32 continue_name) {
+  FILE* fp = file_util::open_file(savestate_path(slot), "rb");
+  if (!fp) {
+    return 0;
+  }
+  SavestateFile file = {};
+  const bool ok = fread(&file, sizeof(file), 1, fp) == 1 && file.magic == SAVESTATE_MAGIC;
+  fclose(fp);
+  if (!ok) {
+    return 0;
+  }
+  // continue_name is a GOAL string with 64 characters allocated
+  auto* name = Ptr<String>(continue_name).c();
+  file.continue_name[sizeof(file.continue_name) - 1] = 0;
+  strcpy(name->data(), file.continue_name);
+  memcpy(Ptr<u8>(data).c(), file.data, sizeof(file.data));
+  return 1;
+}
+
+namespace {
+// Input recording: the raw controller 1 data of every frame, replayed from a savestate.
+constexpr u32 INPUTREC_MAGIC = 0x3152534a;  // "JSR1"
+constexpr size_t INPUTREC_MAX_FRAMES = 60 * 60 * 60;
+// valid, status, buttons, 2 sticks and 12 pressure values: the start of hw-cpad in pad.gc
+using PadFrame = std::array<u8, 20>;
+
+struct InputRecHeader {
+  u32 magic;
+  char continue_name[64];
+  u8 data[80];  // savestate-data in savestate.gc, where the recording starts
+  u8 end[16];   // vector: Jak's position when it stopped, w = frame rate
+  u32 frame_count;
+};
+
+// must match the inputrec-mode constants in savestate.gc
+enum InputRecMode : u32 { IDLE = 0, HOLD = 1, RECORDING = 2, PLAYING = 3, FINISHED = 4 };
+
+struct InputRec {
+  InputRecMode mode = IDLE;
+  InputRecHeader header = {};
+  std::vector<PadFrame> frames;
+  size_t next_frame = 0;
+} g_inputrec;
+
+fs::path inputrec_path(u32 slot) {
+  return file_util::get_user_misc_dir(GameVersion::Jak3) / "inputrecs" /
+         fmt::format("slot{}.bin", slot);
+}
+}  // namespace
+
+// Called for controller 1 right after the hardware read, every frame.
+void inputrec_pad(u32 cpad) {
+  u8* hw = Ptr<u8>(cpad).c();
+  PadFrame frame;
+  memcpy(frame.data(), hw, frame.size());
+  switch (g_inputrec.mode) {
+    case HOLD:
+      // nothing pressed, sticks centered
+      memset(frame.data() + 2, 0, frame.size() - 2);
+      memset(frame.data() + 4, 128, 4);
+      break;
+    case RECORDING:
+      if (g_inputrec.frames.size() < INPUTREC_MAX_FRAMES) {
+        g_inputrec.frames.push_back(frame);
+      }
+      return;
+    case PLAYING:
+      if (g_inputrec.next_frame < g_inputrec.frames.size()) {
+        frame = g_inputrec.frames[g_inputrec.next_frame++];
+      }
+      if (g_inputrec.next_frame >= g_inputrec.frames.size()) {
+        g_inputrec.mode = FINISHED;
+      }
+      break;
+    default:
+      return;
+  }
+  memcpy(hw, frame.data(), frame.size());
+}
+
+u32 inputrec_status() {
+  return g_inputrec.mode;
+}
+
+void inputrec_set_mode(u32 mode) {
+  if (mode == RECORDING) {
+    g_inputrec.frames.clear();
+  } else if (mode == PLAYING) {
+    g_inputrec.next_frame = 0;
+  }
+  g_inputrec.mode = static_cast<InputRecMode>(mode);
+  if (mode == RECORDING || mode == PLAYING) {
+    // same random numbers for the recording and every replay
+    extra_random_generator.seed(1);
+    Mips2C::gRng.extra_random_generator.seed(1);
+    Mips2C::gRng.init();
+  }
+}
+
+u32 inputrec_write(u32 slot, u32 data, u32 continue_name, u32 end) {
+  auto& header = g_inputrec.header;
+  header = {};
+  header.magic = INPUTREC_MAGIC;
+  strncpy(header.continue_name, Ptr<String>(continue_name).c()->data(),
+          sizeof(header.continue_name) - 1);
+  memcpy(header.data, Ptr<u8>(data).c(), sizeof(header.data));
+  memcpy(header.end, Ptr<u8>(end).c(), sizeof(header.end));
+  header.frame_count = g_inputrec.frames.size();
+  const auto path = inputrec_path(slot);
+  file_util::create_dir_if_needed_for_file(path);
+  FILE* fp = file_util::open_file(path, "wb");
+  if (!fp) {
+    lg::error("could not write input recording {}", path.string());
+    return 0;
+  }
+  const bool ok = fwrite(&header, sizeof(header), 1, fp) == 1 &&
+                  fwrite(g_inputrec.frames.data(), sizeof(PadFrame), header.frame_count, fp) ==
+                      header.frame_count;
+  fclose(fp);
+  return ok ? header.frame_count : 0;
+}
+
+// Returns the number of frames, 0 if there is no usable recording in the slot.
+u32 inputrec_read(u32 slot, u32 data, u32 continue_name, u32 end) {
+  FILE* fp = file_util::open_file(inputrec_path(slot), "rb");
+  if (!fp) {
+    return 0;
+  }
+  auto& header = g_inputrec.header;
+  bool ok = fread(&header, sizeof(header), 1, fp) == 1 && header.magic == INPUTREC_MAGIC &&
+            header.frame_count <= INPUTREC_MAX_FRAMES;
+  if (ok) {
+    g_inputrec.frames.resize(header.frame_count);
+    ok = fread(g_inputrec.frames.data(), sizeof(PadFrame), header.frame_count, fp) ==
+         header.frame_count;
+  }
+  fclose(fp);
+  if (!ok) {
+    return 0;
+  }
+  // continue_name is a GOAL string with 64 characters allocated
+  header.continue_name[sizeof(header.continue_name) - 1] = 0;
+  strcpy(Ptr<String>(continue_name).c()->data(), header.continue_name);
+  memcpy(Ptr<u8>(data).c(), header.data, sizeof(header.data));
+  memcpy(Ptr<u8>(end).c(), header.end, sizeof(header.end));
+  return header.frame_count;
 }
 
 void init_autosplit_struct() {

@@ -359,5 +359,14 @@ struct SpeedrunCustomCategory {
   u8 completed_task;
 };
 
+void inputrec_pad(u32 cpad);
+u32 inputrec_status();
+void inputrec_set_mode(u32 mode);
+u32 inputrec_write(u32 slot, u32 data, u32 continue_name, u32 end);
+u32 inputrec_read(u32 slot, u32 data, u32 continue_name, u32 end);
+u32 savestate_poll();
+u32 savestate_write(u32 slot, u32 data, u32 continue_name);
+u32 savestate_read(u32 slot, u32 data, u32 continue_name);
+
 }  // namespace kmachine_extras
 }  // namespace jak3

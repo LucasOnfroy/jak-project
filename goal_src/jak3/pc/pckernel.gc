@@ -292,6 +292,9 @@
 
   (set! *hires-sky* (-> obj hires-clouds?))
 
+  ;; og:fork
+  (savestate-update)
+
   (when (not (led-enabled? obj))
     (disable *led-fader-state*)
     )

@@ -1,0 +1,285 @@
+;;-*-Lisp-*-
+(in-package goal)
+
+;; og:fork
+;; Position savestates for development: F5 saves, F9 loads, F6 changes slot.
+;; A slot stores the checkpoint, Jak's position and orientation, the camera and the time of day.
+;; It does not store missions, enemies, vehicles or collectables.
+;; Slots are files in the user's OpenGOAL/jak3/misc/savestates folder, so they survive restarts.
+;;
+;; Input recording: F7 starts and stops a recording, F8 replays it (F8 again stops).
+;; A recording goes in the current slot (misc/inputrecs). Recording and replay both reload the
+;; checkpoint, put Jak back on the starting spot and reset the random generators. The game is
+;; still not fully deterministic: the replay reports how far from the recorded end Jak arrived.
+
+(deftype savestate-data (structure)
+  ((trans     vector     :inline)
+   (quat      quaternion :inline)
+   (cam-trans vector     :inline)
+   (cam-quat  quaternion :inline)
+   (extra     vector     :inline) ;; x = time of day, in hours
+   )
+  )
+
+(define-extern pc-savestate-poll (function int))
+(define-extern pc-savestate-write (function int savestate-data string int))
+(define-extern pc-savestate-read (function int savestate-data string int))
+(define-extern real-movie? (function symbol))
+(define-extern pc-inputrec-status (function int))
+(define-extern pc-inputrec-set-mode (function int none))
+(define-extern pc-inputrec-write (function int savestate-data string vector int))
+(define-extern pc-inputrec-read (function int savestate-data string vector int))
+
+;; must match InputRecMode in kmachine_extras.cpp
+(defconstant INPUTREC_IDLE 0)
+(defconstant INPUTREC_HOLD 1)
+(defconstant INPUTREC_RECORDING 2)
+(defconstant INPUTREC_PLAYING 3)
+(defconstant INPUTREC_FINISHED 4)
+
+(define *savestate-slot* 1)
+(define *savestate-data* (new 'static 'savestate-data))
+(define *savestate-continue* (new 'global 'string 64 (the-as string #f)))
+;; frames left before a load is finished, 0 when idle
+(define *savestate-pending* 0)
+(define *savestate-message* (new 'global 'string 64 (the-as string #f)))
+(define *savestate-message-frames* 0)
+
+;; what to start once the starting state is loaded, INPUTREC_IDLE when nothing is waiting
+(define *inputrec-next* INPUTREC_IDLE)
+(define *inputrec-slot* 1)
+;; recorded end position, w = frame rate of the recording
+(define *inputrec-end* (new 'static 'vector))
+;; distance between the end of the last replay and the recorded end, negative if none
+(define *inputrec-drift* -1.0)
+
+(defmacro savestate-notify (text &rest args)
+  `(begin
+     (clear *savestate-message*)
+     (format *savestate-message* ,text ,@args)
+     (set! *savestate-message-frames* 150)))
+
+(defun savestate-capture ()
+  "Fill *savestate-data* with the current spot."
+  (let ((data *savestate-data*))
+    (vector-copy! (-> data trans) (-> *target* control trans))
+    (quaternion-copy! (-> data quat) (-> *target* control quat))
+    (vector-copy! (-> data cam-trans) (-> *math-camera* trans))
+    (matrix->quaternion (-> data cam-quat) (-> *camera-combiner* inv-camera-rot))
+    (set! (-> data extra x) (-> *time-of-day-context* time))
+    )
+  (none)
+  )
+
+(defun savestate-save ((slot int))
+  "Save the current spot into a slot."
+  (cond
+    ((or (not *target*) (real-movie?))
+     (savestate-notify "Savestate: not possible now")
+     )
+    (else
+      (savestate-capture)
+      (if (nonzero? (pc-savestate-write slot *savestate-data* (-> *game-info* current-continue name)))
+          (savestate-notify "State ~D saved" slot)
+          (savestate-notify "State ~D: write failed" slot)
+          )
+      )
+    )
+  (none)
+  )
+
+(defun savestate-load ((slot int))
+  "Load a slot. Reloads the checkpoint first unless Jak is already close to the saved spot."
+  (cond
+    ((zero? (pc-savestate-read slot *savestate-data* *savestate-continue*))
+     (savestate-notify "State ~D is empty" slot)
+     )
+    (else
+      (let ((cont (get-continue-by-name *game-info* *savestate-continue*)))
+        (cond
+          ((not cont)
+           (savestate-notify "State ~D: unknown checkpoint" slot)
+           )
+          ((and *target*
+                (not (logtest? (-> *target* focus-status) (focus-status pilot dead)))
+                (= cont (-> *game-info* current-continue))
+                (< (vector-vector-distance (-> *target* control trans) (-> *savestate-data* trans)) (meters 30))
+                )
+           (set! *savestate-pending* 61)
+           (savestate-notify "State ~D loaded" slot)
+           )
+          (else
+            (start 'play cont)
+            ;; leave time for the level to load
+            (set! *savestate-pending* 240)
+            (savestate-notify "Loading state ~D..." slot)
+            )
+          )
+        )
+      )
+    )
+  (none)
+  )
+
+(defun savestate-apply ()
+  "Put Jak, the camera and the clock where the loaded state says."
+  (let ((data *savestate-data*))
+    (move-to-point! (-> *target* control) (-> data trans))
+    (quaternion-copy! (-> *target* control quat) (-> data quat))
+    (quaternion-copy! (-> *target* control dir-targ) (-> data quat))
+    (vector-reset! (-> *target* control transv))
+    (let ((tq (new 'stack-no-clear 'transformq)))
+      (vector-copy! (-> tq trans) (-> data cam-trans))
+      (quaternion-copy! (-> tq quat) (-> data cam-quat))
+      (set-vector! (-> tq scale) 1.0 1.0 1.0 1.0)
+      (send-event *camera* 'teleport-to-transformq tq)
+      )
+    (let ((hour (the int (-> data extra x))))
+      (send-event (ppointer->process *time-of-day*) 'change 'hour hour (the int (* 60.0 (- (-> data extra x) (the float hour)))))
+      )
+    )
+  (none)
+  )
+
+(defun inputrec-abort ()
+  "Stop recording or replaying without saving anything."
+  (set! *inputrec-next* INPUTREC_IDLE)
+  (set! *savestate-pending* 0)
+  (pc-inputrec-set-mode INPUTREC_IDLE)
+  (none)
+  )
+
+(defun inputrec-begin ((next int))
+  "Reload the checkpoint of *savestate-data* and start recording or replaying once there."
+  (let ((cont (get-continue-by-name *game-info* *savestate-continue*)))
+    (cond
+      ((not cont)
+       (savestate-notify "Input: unknown checkpoint")
+       )
+      (else
+        (set! *inputrec-next* next)
+        (pc-inputrec-set-mode INPUTREC_HOLD)
+        ;; always reload, so that recording and replay start the same way
+        (start 'play cont)
+        (set! *savestate-pending* 240)
+        )
+      )
+    )
+  (none)
+  )
+
+(defun inputrec-toggle-record ()
+  "F7: start recording from here, or stop and save the recording."
+  (cond
+    ((= (pc-inputrec-status) INPUTREC_RECORDING)
+     (vector-copy! *inputrec-end* (-> *target* control trans))
+     (set! (-> *inputrec-end* w) (the float (-> *pc-settings* target-fps)))
+     ;; *savestate-data* and *savestate-continue* still hold the starting state
+     (let ((frames (pc-inputrec-write *inputrec-slot* *savestate-data* *savestate-continue* *inputrec-end*)))
+       (if (> frames 0)
+           (savestate-notify "Recording ~D saved: ~D frames" *inputrec-slot* frames)
+           (savestate-notify "Recording ~D: write failed" *inputrec-slot*)
+           )
+       )
+     (inputrec-abort)
+     )
+    ((!= (pc-inputrec-status) INPUTREC_IDLE)
+     (inputrec-abort)
+     (savestate-notify "Input: stopped")
+     )
+    ((or (not *target*) (real-movie?))
+     (savestate-notify "Input: not possible now")
+     )
+    (else
+      (savestate-capture)
+      (copy-string<-string *savestate-continue* (-> *game-info* current-continue name))
+      (set! *inputrec-slot* *savestate-slot*)
+      (savestate-notify "Get ready to record...")
+      (inputrec-begin INPUTREC_RECORDING)
+      )
+    )
+  (none)
+  )
+
+(defun inputrec-toggle-replay ()
+  "F8: replay the recording of the current slot, or stop the replay."
+  (cond
+    ((!= (pc-inputrec-status) INPUTREC_IDLE)
+     (inputrec-abort)
+     (savestate-notify "Input: stopped")
+     )
+    ((zero? (pc-inputrec-read *savestate-slot* *savestate-data* *savestate-continue* *inputrec-end*))
+     (savestate-notify "Recording ~D is empty" *savestate-slot*)
+     )
+    ((!= (the int (-> *inputrec-end* w)) (-> *pc-settings* target-fps))
+     (savestate-notify "Recording needs ~D fps" (the int (-> *inputrec-end* w)))
+     )
+    (else
+      (set! *inputrec-slot* *savestate-slot*)
+      (set! *inputrec-drift* -1.0)
+      (savestate-notify "Replaying ~D..." *inputrec-slot*)
+      (inputrec-begin INPUTREC_PLAYING)
+      )
+    )
+  (none)
+  )
+
+(defun inputrec-start-now ()
+  "The starting state is in place: record or replay from the next frame."
+  (set! (-> *random-generator* seed) (the-as uint #x666edd1e))
+  (rand-vu-init 1.418091)
+  (pc-inputrec-set-mode *inputrec-next*)
+  (if (= *inputrec-next* INPUTREC_RECORDING)
+      (savestate-notify "Recording ~D (F7 to stop)" *inputrec-slot*)
+      )
+  (set! *inputrec-next* INPUTREC_IDLE)
+  (none)
+  )
+
+(defun savestate-draw-message ()
+  (with-dma-buffer-add-bucket ((buf (-> (current-frame) global-buf)) (bucket-id debug-no-zbuf2))
+    (dma-buffer-add-gs-set-flusha buf
+                                  (alpha-1 (new 'static 'gs-alpha :b #x1 :d #x1))
+                                  (tex1-1 (new 'static 'gs-tex1 :mmag #x1 :mmin #x1)))
+    (let ((font-ctx (new 'stack 'font-context *font-default-matrix* 256 40 0.0 (font-color default) (font-flags middle shadow kerning large))))
+      (set! (-> font-ctx scale) 0.35)
+      (draw-string-adv *savestate-message* buf font-ctx)
+      )
+    )
+  (none)
+  )
+
+(defun savestate-update ()
+  "Run once per frame: handle the hotkeys, finish a pending load and show messages."
+  (when (and (= (pc-inputrec-status) INPUTREC_FINISHED) *target*)
+    (set! *inputrec-drift* (vector-vector-distance (-> *target* control trans) *inputrec-end*))
+    (savestate-notify "Replay done, ~,,2Mm from the recorded end" *inputrec-drift*)
+    (format 0 "inputrec: replay ~D done, ~,,2Mm from the recorded end~%" *inputrec-slot* *inputrec-drift*)
+    (pc-inputrec-set-mode INPUTREC_IDLE)
+    )
+  (case (pc-savestate-poll)
+    ((1) (if (= (pc-inputrec-status) INPUTREC_IDLE) (savestate-save *savestate-slot*)))
+    ((2) (if (= (pc-inputrec-status) INPUTREC_IDLE) (savestate-load *savestate-slot*)))
+    ((4) (inputrec-toggle-record))
+    ((5) (inputrec-toggle-replay))
+    ((3)
+     (set! *savestate-slot* (if (>= *savestate-slot* 9) 1 (+ *savestate-slot* 1)))
+     (savestate-notify "State slot ~D" *savestate-slot*)
+     )
+    )
+  (when (and (> *savestate-pending* 0) *target* (not (paused?)))
+    (1-! *savestate-pending*)
+    ;; applied twice: the camera only settles on the second pass
+    (if (or (= *savestate-pending* 60) (= *savestate-pending* 0))
+        (savestate-apply)
+        )
+    (if (and (= *savestate-pending* 0) (!= *inputrec-next* INPUTREC_IDLE))
+        (inputrec-start-now)
+        )
+    )
+  (when (> *savestate-message-frames* 0)
+    (1-! *savestate-message-frames*)
+    (savestate-draw-message)
+    )
+  (none)
+  )
