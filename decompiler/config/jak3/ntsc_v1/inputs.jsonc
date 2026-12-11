@@ -587,6 +587,13 @@
   ],
 
   "animated_textures": [
+    // hfrag (desert sand), blended by time of day
+    "wang_0",
+    "wang_1",
+    "wang_2",
+    "wang_3",
+    "wang_4",
+
     // dark jak
     "jakc-arm",
     "jakc-eyebrow",
